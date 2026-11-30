@@ -23,6 +23,7 @@ import service.ListGamesService;
 import service.LoginService;
 import service.LogoutService;
 import service.RegisterService;
+import websocket.WebSocketHandler;
 
 import java.lang.reflect.Type;
 
@@ -63,6 +64,9 @@ public class Server {
             var joinGameHandler = new JoinGameHandler(
                     joinGameService);
 
+            // Create WebSocket handler
+            var webSocketHandler = new WebSocketHandler();
+
             // Configure Gson for JSON serialization
             Gson gson = new GsonBuilder()
                     .serializeNulls()
@@ -90,12 +94,17 @@ public class Server {
                 });
             });
 
-            // Return a consistent JSON response for database failures.
-            javalin.exception(DataAccessException.class, (exception, context) -> {
-                context.status(500);
-                context.json(java.util.Map.of(
-                        "message", "Error: Database operation failed"));
-            });
+            // Return a consistent JSON response for database failures
+            javalin.exception(
+                    DataAccessException.class,
+                    (exception, context) -> {
+                        context.status(500);
+                        context.json(java.util.Map.of(
+                                "message",
+                                "Error: Database operation failed"
+                        ));
+                    }
+            );
 
             // Register HTTP endpoints
             javalin.delete("/db", clearHandler);
@@ -105,6 +114,9 @@ public class Server {
             javalin.get("/game", listGamesHandler);
             javalin.post("/game", createGameHandler);
             javalin.put("/game", joinGameHandler);
+
+            // Register WebSocket endpoint
+            javalin.ws("/ws", webSocketHandler::configure);
 
         } catch (DataAccessException ex) {
             throw new RuntimeException(
@@ -121,4 +133,3 @@ public class Server {
         javalin.stop();
     }
 }
-
