@@ -65,7 +65,10 @@ public class Server {
                     joinGameService);
 
             // Create WebSocket handler
-            var webSocketHandler = new WebSocketHandler();
+            var webSocketHandler = new WebSocketHandler(
+                    authDAO,
+                    gameDAO
+            );
 
             // Configure Gson for JSON serialization
             Gson gson = new GsonBuilder()
