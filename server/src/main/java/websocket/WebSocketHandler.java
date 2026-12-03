@@ -66,7 +66,9 @@ public class WebSocketHandler {
                         gson.fromJson(ctx.message(), MakeMoveCommand.class)
                 );
 
-                case LEAVE, RESIGN ->
+                case LEAVE -> handleLeave(ctx, command);
+
+                case RESIGN ->
                         sendError(ctx, "Command not implemented yet");
             }
 
@@ -84,34 +86,15 @@ public class WebSocketHandler {
             UserGameCommand command)
             throws DataAccessException {
 
-        String token = command.getAuthToken();
-        Integer gameID = command.getGameID();
+        CommandData data = validateCommand(ctx, command, false);
 
-        if (token == null || token.isBlank()) {
-            sendError(ctx, "Invalid authentication token");
+        if (data == null) {
             return;
         }
 
-        AuthData auth = authDAO.getAuth(token);
-
-        if (auth == null) {
-            sendError(ctx, "Unauthorized connection");
-            return;
-        }
-
-        if (gameID == null || gameID <= 0) {
-            sendError(ctx, "Invalid game ID");
-            return;
-        }
-
-        GameData game = gameDAO.getGame(gameID);
-
-        if (game == null) {
-            sendError(ctx, "Game not found");
-            return;
-        }
-
-        String username = auth.username();
+        GameData game = data.gameData();
+        String username = data.username();
+        int gameID = game.gameID();
 
         String role;
 
@@ -146,40 +129,16 @@ public class WebSocketHandler {
             MakeMoveCommand command)
             throws DataAccessException {
 
-        String token = command.getAuthToken();
-        Integer gameID = command.getGameID();
+        CommandData data = validateCommand(ctx, command, true);
 
-        if (token == null || token.isBlank()) {
-            sendError(ctx, "Invalid authentication token");
+        if (data == null) {
             return;
         }
 
-        AuthData auth = authDAO.getAuth(token);
-
-        if (auth == null) {
-            sendError(ctx, "Unauthorized move");
-            return;
-        }
-
-        if (gameID == null || gameID <= 0) {
-            sendError(ctx, "Invalid game ID");
-            return;
-        }
-
-        GameData gameData = gameDAO.getGame(gameID);
-
-        if (gameData == null) {
-            sendError(ctx, "Game not found");
-            return;
-        }
-
-        if (!connections.isConnected(gameID, ctx)) {
-            sendError(ctx, "You are not connected to this game");
-            return;
-        }
-
+        GameData gameData = data.gameData();
         ChessGame game = gameData.game();
-        String username = auth.username();
+        String username = data.username();
+        int gameID = gameData.gameID();
 
         boolean isWhite = username.equals(gameData.whiteUsername());
         boolean isBlack = username.equals(gameData.blackUsername());
@@ -249,6 +208,99 @@ public class WebSocketHandler {
         notifyGameStatus(gameID, game);
     }
 
+    private void handleLeave(
+            WsMessageContext ctx,
+            UserGameCommand command)
+            throws DataAccessException {
+
+        CommandData data = validateCommand(ctx, command, true);
+
+        if (data == null) {
+            return;
+        }
+
+        GameData gameData = data.gameData();
+        String username = data.username();
+        int gameID = gameData.gameID();
+
+        String whiteUsername = gameData.whiteUsername();
+        String blackUsername = gameData.blackUsername();
+
+        boolean playerLeft = false;
+
+        if (username.equals(whiteUsername)) {
+            whiteUsername = null;
+            playerLeft = true;
+        }
+
+        if (username.equals(blackUsername)) {
+            blackUsername = null;
+            playerLeft = true;
+        }
+
+        if (playerLeft) {
+            gameDAO.updateGame(new GameData(
+                    gameID,
+                    whiteUsername,
+                    blackUsername,
+                    gameData.gameName(),
+                    gameData.game()
+            ));
+        }
+
+        connections.removeConnection(ctx);
+
+        connections.broadcastExcept(
+                gameID,
+                new NotificationMessage(
+                        username + " left the game"
+                ),
+                ctx
+        );
+    }
+
+    private CommandData validateCommand(
+            WsMessageContext ctx,
+            UserGameCommand command,
+            boolean requireConnection)
+            throws DataAccessException {
+
+        String token = command.getAuthToken();
+        Integer gameID = command.getGameID();
+
+        if (token == null || token.isBlank()) {
+            sendError(ctx, "Invalid authentication token");
+            return null;
+        }
+
+        AuthData auth = authDAO.getAuth(token);
+
+        if (auth == null) {
+            sendError(ctx, "Unauthorized command");
+            return null;
+        }
+
+        if (gameID == null || gameID <= 0) {
+            sendError(ctx, "Invalid game ID");
+            return null;
+        }
+
+        GameData gameData = gameDAO.getGame(gameID);
+
+        if (gameData == null) {
+            sendError(ctx, "Game not found");
+            return null;
+        }
+
+        if (requireConnection
+                && !connections.isConnected(gameID, ctx)) {
+            sendError(ctx, "You are not connected to this game");
+            return null;
+        }
+
+        return new CommandData(auth.username(), gameData);
+    }
+
     private void notifyGameStatus(int gameID, ChessGame game) {
         ChessGame.TeamColor nextTurn = game.getTeamTurn();
 
@@ -298,5 +350,10 @@ public class WebSocketHandler {
                 ctx,
                 new ErrorMessage("Error: " + message)
         );
+    }
+
+    private record CommandData(
+            String username,
+            GameData gameData) {
     }
 }
