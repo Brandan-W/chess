@@ -1,5 +1,9 @@
 package websocket;
 
+import chess.ChessGame;
+import chess.ChessMove;
+import chess.ChessPosition;
+import chess.InvalidMoveException;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import dataaccess.AuthDAO;
@@ -9,6 +13,7 @@ import io.javalin.websocket.WsConfig;
 import io.javalin.websocket.WsMessageContext;
 import model.AuthData;
 import model.GameData;
+import websocket.commands.MakeMoveCommand;
 import websocket.commands.UserGameCommand;
 import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
@@ -44,7 +49,7 @@ public class WebSocketHandler {
         });
     }
 
-    private void handleMessage(WsMessageContext ctx) {
+    private synchronized void handleMessage(WsMessageContext ctx) {
         try {
             UserGameCommand command = gson.fromJson(
                     ctx.message(), UserGameCommand.class);
@@ -56,9 +61,13 @@ public class WebSocketHandler {
             switch (command.getCommandType()) {
                 case CONNECT -> handleConnect(ctx, command);
 
-                case MAKE_MOVE, LEAVE, RESIGN ->
-                        sendError(ctx,
-                                "Command not implemented yet");
+                case MAKE_MOVE -> handleMakeMove(
+                        ctx,
+                        gson.fromJson(ctx.message(), MakeMoveCommand.class)
+                );
+
+                case LEAVE, RESIGN ->
+                        sendError(ctx, "Command not implemented yet");
             }
 
         } catch (JsonParseException | IllegalArgumentException e) {
@@ -104,7 +113,6 @@ public class WebSocketHandler {
 
         String username = auth.username();
 
-        // Determine whether the user is a player or observer.
         String role;
 
         if (username.equals(game.whiteUsername())) {
@@ -115,16 +123,13 @@ public class WebSocketHandler {
             role = "OBSERVER";
         }
 
-        // Register the connection before sending updates.
         connections.addConnection(gameID, username, ctx);
 
-        // Send the current chess game to the connecting client.
         connections.sendMessage(
                 ctx,
                 new LoadGameMessage(game.game())
         );
 
-        // Notify everyone else in the same game.
         String notification = role.equals("OBSERVER")
                 ? username + " connected as an observer"
                 : username + " connected as " + role;
@@ -134,6 +139,155 @@ public class WebSocketHandler {
                 new NotificationMessage(notification),
                 ctx
         );
+    }
+
+    private void handleMakeMove(
+            WsMessageContext ctx,
+            MakeMoveCommand command)
+            throws DataAccessException {
+
+        String token = command.getAuthToken();
+        Integer gameID = command.getGameID();
+
+        if (token == null || token.isBlank()) {
+            sendError(ctx, "Invalid authentication token");
+            return;
+        }
+
+        AuthData auth = authDAO.getAuth(token);
+
+        if (auth == null) {
+            sendError(ctx, "Unauthorized move");
+            return;
+        }
+
+        if (gameID == null || gameID <= 0) {
+            sendError(ctx, "Invalid game ID");
+            return;
+        }
+
+        GameData gameData = gameDAO.getGame(gameID);
+
+        if (gameData == null) {
+            sendError(ctx, "Game not found");
+            return;
+        }
+
+        if (!connections.isConnected(gameID, ctx)) {
+            sendError(ctx, "You are not connected to this game");
+            return;
+        }
+
+        ChessGame game = gameData.game();
+        String username = auth.username();
+
+        boolean isWhite = username.equals(gameData.whiteUsername());
+        boolean isBlack = username.equals(gameData.blackUsername());
+
+        if (!isWhite && !isBlack) {
+            sendError(ctx, "Observers cannot make moves");
+            return;
+        }
+
+        ChessGame.TeamColor currentTurn = game.getTeamTurn();
+
+        if (game.isInCheckmate(currentTurn)
+                || game.isInStalemate(currentTurn)) {
+            sendError(ctx, "The game is already over");
+            return;
+        }
+
+        boolean correctTurn =
+                (currentTurn == ChessGame.TeamColor.WHITE && isWhite)
+                || (currentTurn == ChessGame.TeamColor.BLACK && isBlack);
+
+        if (!correctTurn) {
+            sendError(ctx, "It is not your turn");
+            return;
+        }
+
+        ChessMove move = command.getMove();
+
+        if (move == null
+                || !isValidPosition(move.getStartPosition())
+                || !isValidPosition(move.getEndPosition())) {
+            sendError(ctx, "Invalid move");
+            return;
+        }
+
+        try {
+            game.makeMove(move);
+        } catch (InvalidMoveException e) {
+            sendError(ctx, "Illegal chess move");
+            return;
+        }
+
+        gameDAO.updateGame(new GameData(
+                gameData.gameID(),
+                gameData.whiteUsername(),
+                gameData.blackUsername(),
+                gameData.gameName(),
+                game
+        ));
+
+        connections.broadcast(
+                gameID,
+                new LoadGameMessage(game)
+        );
+
+        String moveNotification = username + " moved from "
+                + positionName(move.getStartPosition())
+                + " to "
+                + positionName(move.getEndPosition());
+
+        connections.broadcastExcept(
+                gameID,
+                new NotificationMessage(moveNotification),
+                ctx
+        );
+
+        notifyGameStatus(gameID, game);
+    }
+
+    private void notifyGameStatus(int gameID, ChessGame game) {
+        ChessGame.TeamColor nextTurn = game.getTeamTurn();
+
+        String notification = null;
+
+        if (game.isInCheckmate(nextTurn)) {
+            ChessGame.TeamColor winner =
+                    nextTurn == ChessGame.TeamColor.WHITE
+                            ? ChessGame.TeamColor.BLACK
+                            : ChessGame.TeamColor.WHITE;
+
+            notification = "Checkmate! " + winner + " wins.";
+
+        } else if (game.isInStalemate(nextTurn)) {
+            notification = "Stalemate! The game is a draw.";
+
+        } else if (game.isInCheck(nextTurn)) {
+            notification = nextTurn + " is in check.";
+        }
+
+        if (notification != null) {
+            connections.broadcast(
+                    gameID,
+                    new NotificationMessage(notification)
+            );
+        }
+    }
+
+    private boolean isValidPosition(ChessPosition position) {
+        return position != null
+                && position.getRow() >= 1
+                && position.getRow() <= 8
+                && position.getColumn() >= 1
+                && position.getColumn() <= 8;
+    }
+
+    private String positionName(ChessPosition position) {
+        char column = (char) ('a' + position.getColumn() - 1);
+        return String.valueOf(column) + position.getRow();
     }
 
     private void sendError(

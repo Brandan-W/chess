@@ -72,7 +72,7 @@ public class ConnectionManager {
 
     /**
      * Sends a message to everyone in the game except
-     * the specified WebSocket connection.
+     * the specified WebSocket session.
      */
     public void broadcastExcept(
             int gameID,
@@ -87,7 +87,8 @@ public class ConnectionManager {
                 Connection connection = entry.getValue();
 
                 if (connection.gameID() == gameID
-                        && context != excludedContext) {
+                        && (excludedContext == null
+                        || !context.session.equals(excludedContext.session))) {
                     recipients.add(context);
                 }
             }
