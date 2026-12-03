@@ -21,6 +21,7 @@ public class ChessGame {
     private boolean blackLeftRookMoved;
     private boolean blackRightRookMoved;
     private ChessMove lastMove;
+    private boolean resigned;
 
     public ChessGame() {
         board = new ChessBoard();
@@ -105,6 +106,10 @@ public class ChessGame {
      * @throws InvalidMoveException if move is invalid
      */
     public void makeMove(ChessMove move) throws InvalidMoveException {
+        if (isGameOver()) {
+            throw new InvalidMoveException();
+        }
+
         ChessPiece piece = board.getPiece(move.getStartPosition());
 
         // There must be a piece at the starting position
@@ -501,5 +506,20 @@ public class ChessGame {
      */
     public ChessBoard getBoard() {
         return board;
+    }
+    /**
+     * Returns whether the game has ended by resignation, checkmate, or stalemate.
+     */
+    public boolean isGameOver() {
+        return resigned
+                || isInCheckmate(teamTurn)
+                || isInStalemate(teamTurn);
+    }
+
+    /**
+     * Marks the game as ended by resignation.
+     */
+    public void resign() {
+        resigned = true;
     }
 }

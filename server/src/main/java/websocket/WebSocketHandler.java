@@ -68,8 +68,7 @@ public class WebSocketHandler {
 
                 case LEAVE -> handleLeave(ctx, command);
 
-                case RESIGN ->
-                        sendError(ctx, "Command not implemented yet");
+                case RESIGN -> handleResign(ctx, command);
             }
 
         } catch (JsonParseException | IllegalArgumentException e) {
@@ -150,8 +149,7 @@ public class WebSocketHandler {
 
         ChessGame.TeamColor currentTurn = game.getTeamTurn();
 
-        if (game.isInCheckmate(currentTurn)
-                || game.isInStalemate(currentTurn)) {
+        if (game.isGameOver()) {
             sendError(ctx, "The game is already over");
             return;
         }
@@ -256,6 +254,57 @@ public class WebSocketHandler {
                         username + " left the game"
                 ),
                 ctx
+        );
+    }
+
+    private void handleResign(
+            WsMessageContext ctx,
+            UserGameCommand command)
+            throws DataAccessException {
+
+        CommandData data = validateCommand(ctx, command, true);
+
+        if (data == null) {
+            return;
+        }
+
+        GameData gameData = data.gameData();
+        ChessGame game = gameData.game();
+        String username = data.username();
+        int gameID = gameData.gameID();
+
+        boolean isWhite = username.equals(gameData.whiteUsername());
+        boolean isBlack = username.equals(gameData.blackUsername());
+
+        if (!isWhite && !isBlack) {
+            sendError(ctx, "Observers cannot resign");
+            return;
+        }
+
+        if (game.isGameOver()) {
+            sendError(ctx, "The game is already over");
+            return;
+        }
+
+        game.resign();
+
+        gameDAO.updateGame(new GameData(
+                gameID,
+                gameData.whiteUsername(),
+                gameData.blackUsername(),
+                gameData.gameName(),
+                game
+        ));
+
+        ChessGame.TeamColor winner = isWhite
+                ? ChessGame.TeamColor.BLACK
+                : ChessGame.TeamColor.WHITE;
+
+        connections.broadcast(
+                gameID,
+                new NotificationMessage(
+                        username + " resigned. " + winner + " wins."
+                )
         );
     }
 
