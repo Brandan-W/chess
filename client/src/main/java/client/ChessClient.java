@@ -1,6 +1,9 @@
 package client;
 
 import chess.ChessGame;
+import chess.ChessMove;
+import chess.ChessPiece;
+import chess.ChessPosition;
 import model.AuthData;
 import model.GameData;
 import ui.ChessBoardRenderer;
@@ -10,7 +13,9 @@ import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Scanner;
 
 public class ChessClient {
@@ -35,6 +40,7 @@ public class ChessClient {
 
     private WebSocketFacade webSocket;
     private volatile ChessGame currentGame;
+    private volatile boolean gameFinished;
     private int currentGameID;
     private ChessGame.TeamColor playerColor;
     private ChessGame.TeamColor boardPerspective =
@@ -66,7 +72,7 @@ public class ChessClient {
                 }
 
                 String[] parts = input.split("\\s+");
-                String command = parts[0].toLowerCase();
+                String command = parts[0].toLowerCase(Locale.ROOT);
 
                 try {
                     switch (state) {
@@ -97,6 +103,15 @@ public class ChessClient {
                 }
             }
         } finally {
+            if (webSocket != null && currentGameID > 0) {
+                try {
+                    webSocket.leave(authToken, currentGameID);
+                } catch (IOException ignored) {
+                    // Still close the connection if leaving fails.
+                }
+            }
+
+            state = State.QUIT;
             closeWebSocket();
         }
 
@@ -105,6 +120,7 @@ public class ChessClient {
 
     private void printPrompt() {
         System.out.print("\n[" + state + "] >>> ");
+        System.out.flush();
     }
 
     private void handleSignedOut(String command, String[] parts)
@@ -173,7 +189,8 @@ public class ChessClient {
     }
 
     private void handleInGame(
-            String command, String[] parts) {
+            String command, String[] parts)
+            throws IOException {
 
         switch (command) {
             case "help" -> {
@@ -188,8 +205,25 @@ public class ChessClient {
                 }
             }
 
+            case "move", "make-move" -> makeMove(parts);
+
+            case "highlight" -> highlightMoves(parts);
+
+            case "leave" -> {
+                if (noExtraArguments(parts)) {
+                    leaveGame();
+                }
+            }
+
+            case "resign" -> {
+                if (noExtraArguments(parts)) {
+                    resignGame();
+                }
+            }
+
             case "quit" -> {
                 if (noExtraArguments(parts)) {
+                    leaveGame();
                     state = State.QUIT;
                 }
             }
@@ -396,7 +430,8 @@ public class ChessClient {
 
         try {
             color = ChessGame.TeamColor.valueOf(
-                    colorInput.toUpperCase());
+                    colorInput.toUpperCase(Locale.ROOT));
+
         } catch (IllegalArgumentException e) {
             System.out.println(
                     "Invalid color. Choose WHITE or BLACK.");
@@ -414,8 +449,6 @@ public class ChessClient {
             return;
         }
 
-        // Reserve the selected color through the HTTP server.
-        // If we already own this color, reconnect without joining again.
         if (!username.equals(occupiedBy)) {
             facade.joinGame(
                     authToken,
@@ -426,7 +459,6 @@ public class ChessClient {
 
         clearGameList();
 
-        // Connect to the live game through WebSocket.
         enterGame(game.gameID(), color);
 
         System.out.println(
@@ -461,7 +493,15 @@ public class ChessClient {
             return;
         }
 
-        // A null player color represents an observer.
+        if (username.equals(game.whiteUsername())
+                || username.equals(game.blackUsername())) {
+
+            System.out.println(
+                    "You already have a player seat in this game. "
+                            + "Use join to reconnect as your color.");
+            return;
+        }
+
         enterGame(game.gameID(), null);
 
         clearGameList();
@@ -486,6 +526,7 @@ public class ChessClient {
                 : color;
 
         currentGame = null;
+        gameFinished = false;
 
         try {
             webSocket = new WebSocketFacade(
@@ -498,10 +539,256 @@ public class ChessClient {
             webSocket.connect(authToken, gameID);
 
         } catch (IOException e) {
-            closeWebSocket();
             state = State.SIGNED_IN;
+            closeWebSocket();
             throw e;
         }
+    }
+
+    private void makeMove(String[] parts)
+            throws IOException {
+
+        if (playerColor == null) {
+            System.out.println(
+                    "Observers cannot make moves.");
+            return;
+        }
+
+        ChessGame game = currentGame;
+
+        if (game == null) {
+            System.out.println(
+                    "Waiting for the server to load the game.");
+            return;
+        }
+
+        if (gameFinished || game.isGameOver()) {
+            System.out.println("The game is over.");
+            return;
+        }
+
+        if (game.getTeamTurn() != playerColor) {
+            System.out.println("It is not your turn.");
+            return;
+        }
+
+        if (parts.length != 1
+                && parts.length != 3
+                && parts.length != 4) {
+
+            System.out.println(
+                    "Usage: move <start> <end> [promotion]");
+            return;
+        }
+
+        String startInput = parts.length >= 3
+                ? parts[1] : prompt("Starting position");
+
+        String endInput = parts.length >= 3
+                ? parts[2] : prompt("Ending position");
+
+        ChessPosition start = parsePosition(startInput);
+        ChessPosition end = parsePosition(endInput);
+
+        if (start.equals(end)) {
+            System.out.println(
+                    "Starting and ending positions must be different.");
+            return;
+        }
+
+        ChessPiece piece = game.getBoard().getPiece(start);
+
+        if (piece == null) {
+            System.out.println(
+                    "There is no piece at " + startInput + ".");
+            return;
+        }
+
+        if (piece.getTeamColor() != playerColor) {
+            System.out.println(
+                    "You can only move your own pieces.");
+            return;
+        }
+
+        ChessPiece.PieceType promotion = null;
+
+        boolean promotionRequired =
+                piece.getPieceType() == ChessPiece.PieceType.PAWN
+                        && ((playerColor == ChessGame.TeamColor.WHITE
+                        && end.getRow() == 8)
+                        || (playerColor == ChessGame.TeamColor.BLACK
+                        && end.getRow() == 1));
+
+        if (promotionRequired) {
+            String promotionInput = parts.length == 4
+                    ? parts[3]
+                    : prompt("Promote to QUEEN, ROOK, BISHOP, or KNIGHT");
+
+            promotion = parsePromotion(promotionInput);
+
+        } else if (parts.length == 4) {
+            System.out.println(
+                    "Promotion is only allowed when a pawn "
+                            + "reaches the opposite end of the board.");
+            return;
+        }
+
+        ChessMove move = new ChessMove(
+                start,
+                end,
+                promotion
+        );
+
+        // The server validates and executes the move.
+        // The local board changes only when LOAD_GAME arrives.
+        webSocket.makeMove(
+                authToken,
+                currentGameID,
+                move
+        );
+    }
+
+    private void highlightMoves(String[] parts) {
+
+        if (parts.length != 1 && parts.length != 2) {
+            System.out.println(
+                    "Usage: highlight <position>");
+            return;
+        }
+
+        ChessGame game = currentGame;
+
+        if (game == null) {
+            System.out.println(
+                    "Waiting for the server to load the game.");
+            return;
+        }
+
+        if (gameFinished || game.isGameOver()) {
+            System.out.println("The game is over.");
+            return;
+        }
+
+        String positionInput = parts.length == 2
+                ? parts[1] : prompt("Piece position");
+
+        ChessPosition position = parsePosition(positionInput);
+
+        ChessPiece piece = game.getBoard().getPiece(position);
+
+        if (piece == null) {
+            System.out.println(
+                    "There is no piece at " + positionInput + ".");
+            return;
+        }
+
+        Collection<ChessMove> legalMoves;
+
+        synchronized (game) {
+            legalMoves = game.validMoves(position);
+
+            renderer.drawHighlightedBoard(
+                    game.getBoard(),
+                    boardPerspective,
+                    position,
+                    legalMoves
+            );
+        }
+
+        if (legalMoves == null || legalMoves.isEmpty()) {
+            System.out.println(
+                    "This piece has no legal moves.");
+        } else {
+            System.out.println(
+                    "Blue: selected piece | Green: legal destinations");
+        }
+    }
+
+    private ChessPosition parsePosition(String input) {
+
+        String value = input.trim().toLowerCase(Locale.ROOT);
+
+        if (!value.matches("[a-h][1-8]")) {
+            throw new IllegalArgumentException(
+                    "Enter a chess position from a1 to h8.");
+        }
+
+        int col = value.charAt(0) - 'a' + 1;
+        int row = value.charAt(1) - '0';
+
+        return new ChessPosition(row, col);
+    }
+
+    private ChessPiece.PieceType parsePromotion(String input) {
+
+        return switch (input.trim().toUpperCase(Locale.ROOT)) {
+            case "Q", "QUEEN" -> ChessPiece.PieceType.QUEEN;
+
+            case "R", "ROOK" -> ChessPiece.PieceType.ROOK;
+
+            case "B", "BISHOP" -> ChessPiece.PieceType.BISHOP;
+
+            case "N", "KNIGHT" -> ChessPiece.PieceType.KNIGHT;
+
+            default -> throw new IllegalArgumentException(
+                    "Promotion must be QUEEN, ROOK, BISHOP, or KNIGHT.");
+        };
+    }
+
+    private void leaveGame() throws IOException {
+
+        if (webSocket != null) {
+            webSocket.leave(
+                    authToken,
+                    currentGameID
+            );
+        }
+
+        state = State.SIGNED_IN;
+
+        closeWebSocket();
+        clearGameList();
+
+        System.out.println("You left the game.");
+        printHelp();
+    }
+
+    private void resignGame() throws IOException {
+
+        if (playerColor == null) {
+            System.out.println(
+                    "Observers cannot resign.");
+            return;
+        }
+
+        ChessGame game = currentGame;
+
+        if (game == null) {
+            System.out.println(
+                    "Waiting for the server to load the game.");
+            return;
+        }
+
+        if (gameFinished || game.isGameOver()) {
+            System.out.println(
+                    "The game is already over.");
+            return;
+        }
+
+        String confirmation = prompt(
+                "Are you sure you want to resign? (yes/no)");
+
+        if (!confirmation.equalsIgnoreCase("yes")
+                && !confirmation.equalsIgnoreCase("y")) {
+
+            System.out.println("Resignation cancelled.");
+            return;
+        }
+
+        webSocket.resign(
+                authToken,
+                currentGameID
+        );
     }
 
     private void handleServerMessage(ServerMessage message) {
@@ -518,6 +805,8 @@ public class ChessClient {
 
                 currentGame = loadMessage.getGame();
 
+                gameFinished = currentGame.isGameOver();
+
                 System.out.println("\nGame board updated:");
 
                 drawGameBoard();
@@ -527,8 +816,22 @@ public class ChessClient {
                 NotificationMessage notification =
                         (NotificationMessage) message;
 
-                System.out.println(
-                        "\n" + notification.getMessage());
+                String text = notification.getMessage();
+
+                System.out.println("\n" + text);
+
+                // Resignation is communicated by a notification.
+                // Keep the local gameplay state consistent.
+                if (text != null) {
+                    String lower = text.toLowerCase(Locale.ROOT);
+
+                    if (lower.contains(" resigned.")
+                            || lower.startsWith("checkmate!")
+                            || lower.startsWith("stalemate!")) {
+
+                        gameFinished = true;
+                    }
+                }
             }
 
             case ERROR -> {
@@ -536,7 +839,7 @@ public class ChessClient {
                         (ErrorMessage) message;
 
                 System.out.println(
-                        "\n" + error.getErrorMessage());
+                        "\nError: " + error.getErrorMessage());
             }
         }
 
@@ -553,10 +856,12 @@ public class ChessClient {
         currentGame = null;
         currentGameID = 0;
         playerColor = null;
+        gameFinished = false;
         boardPerspective = ChessGame.TeamColor.WHITE;
     }
 
     private boolean ensureGamesListed() {
+
         if (!gamesListed) {
             System.out.println(
                     "Please type list before selecting a game.");
@@ -573,6 +878,7 @@ public class ChessClient {
     }
 
     private int parseGameNumber(String value) {
+
         try {
             int gameNumber = Integer.parseInt(value);
 
@@ -589,6 +895,7 @@ public class ChessClient {
     }
 
     private GameData findGame(int gameNumber) {
+
         if (gameNumber < 1
                 || gameNumber > displayedGames.size()) {
             return null;
@@ -607,20 +914,24 @@ public class ChessClient {
             return;
         }
 
-        renderer.drawBoard(
-                game.getBoard(),
-                boardPerspective
-        );
+        synchronized (game) {
+            renderer.drawBoard(
+                    game.getBoard(),
+                    boardPerspective
+            );
 
-        if (game.isGameOver()) {
-            System.out.println("The game is over.");
-        } else {
-            System.out.println(
-                    "Current turn: " + game.getTeamTurn());
+            if (gameFinished || game.isGameOver()) {
+                System.out.println("The game is over.");
+
+            } else {
+                System.out.println(
+                        "Current turn: " + game.getTeamTurn());
+            }
         }
     }
 
     private void signIn(AuthData auth) {
+
         authToken = auth.authToken();
         username = auth.username();
         clearGameList();
@@ -631,6 +942,7 @@ public class ChessClient {
     }
 
     private void printHelp() {
+
         System.out.println("\nAvailable commands:");
 
         if (state == State.SIGNED_OUT) {
@@ -678,8 +990,27 @@ public class ChessClient {
             System.out.println(
                     "  redraw / board               Redraw the chessboard");
 
+            if (playerColor != null) {
+                System.out.println(
+                        "  move <start> <end>           Make a move");
+
+                System.out.println(
+                        "  move <start> <end> <piece>   Move with promotion");
+            }
+
             System.out.println(
-                    "  quit                         Exit");
+                    "  highlight <position>         Highlight legal moves");
+
+            System.out.println(
+                    "  leave                        Leave the game");
+
+            if (playerColor != null) {
+                System.out.println(
+                        "  resign                       Resign from the game");
+            }
+
+            System.out.println(
+                    "  quit                         Leave and exit");
         }
     }
 }

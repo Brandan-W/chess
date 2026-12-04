@@ -1,18 +1,27 @@
-
 package ui;
 
 import chess.ChessBoard;
 import chess.ChessGame;
+import chess.ChessMove;
 import chess.ChessPiece;
 import chess.ChessPosition;
+
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 
 public class ChessBoardRenderer {
 
     private static final String RESET = "\u001B[0m";
 
-    // Background colors
+    // Normal background colors
     private static final String LIGHT = "\u001B[47m";
     private static final String DARK = "\u001B[100m";
+
+    // Highlighted background colors
+    private static final String SELECTED = "\u001B[44m";
+    private static final String LIGHT_HIGHLIGHT = "\u001B[102m";
+    private static final String DARK_HIGHLIGHT = "\u001B[42m";
 
     // Foreground colors
     private static final String WHITE_PIECE = "\u001B[97m";
@@ -21,6 +30,44 @@ public class ChessBoardRenderer {
     public void drawBoard(
             ChessBoard board,
             ChessGame.TeamColor perspective) {
+
+        drawBoard(
+                board,
+                perspective,
+                null,
+                Set.of()
+        );
+    }
+
+    public void drawHighlightedBoard(
+            ChessBoard board,
+            ChessGame.TeamColor perspective,
+            ChessPosition selectedPosition,
+            Collection<ChessMove> legalMoves) {
+
+        Set<ChessPosition> highlightedPositions =
+                new HashSet<>();
+
+        if (legalMoves != null) {
+            for (ChessMove move : legalMoves) {
+                highlightedPositions.add(
+                        move.getEndPosition());
+            }
+        }
+
+        drawBoard(
+                board,
+                perspective,
+                selectedPosition,
+                highlightedPositions
+        );
+    }
+
+    private void drawBoard(
+            ChessBoard board,
+            ChessGame.TeamColor perspective,
+            ChessPosition selectedPosition,
+            Set<ChessPosition> highlightedPositions) {
 
         boolean whitePerspective =
                 perspective == ChessGame.TeamColor.WHITE;
@@ -43,14 +90,22 @@ public class ChessBoardRenderer {
                         ? displayCol + 1
                         : 8 - displayCol;
 
-                ChessPiece piece = board.getPiece(
-                        new ChessPosition(row, col));
+                ChessPosition position =
+                        new ChessPosition(row, col);
+
+                ChessPiece piece =
+                        board.getPiece(position);
 
                 // a8 and h1 must be light squares
-                boolean lightSquare = (row + col) % 2 != 0;
+                boolean lightSquare =
+                        (row + col) % 2 != 0;
 
-                String background = lightSquare
-                        ? LIGHT : DARK;
+                String background = getBackground(
+                        position,
+                        lightSquare,
+                        selectedPosition,
+                        highlightedPositions
+                );
 
                 String foreground = piece != null
                         && piece.getTeamColor()
@@ -72,6 +127,25 @@ public class ChessBoardRenderer {
 
         printFiles(whitePerspective);
         System.out.println();
+    }
+
+    private String getBackground(
+            ChessPosition position,
+            boolean lightSquare,
+            ChessPosition selectedPosition,
+            Set<ChessPosition> highlightedPositions) {
+
+        if (position.equals(selectedPosition)) {
+            return SELECTED;
+        }
+
+        if (highlightedPositions.contains(position)) {
+            return lightSquare
+                    ? LIGHT_HIGHLIGHT
+                    : DARK_HIGHLIGHT;
+        }
+
+        return lightSquare ? LIGHT : DARK;
     }
 
     private void printFiles(boolean whitePerspective) {

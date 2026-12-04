@@ -19,6 +19,8 @@ import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
 
+import java.time.Duration;
+
 public class WebSocketHandler {
 
     private final AuthDAO authDAO;
@@ -33,19 +35,30 @@ public class WebSocketHandler {
     }
 
     public void configure(WsConfig ws) {
-        ws.onConnect(ctx ->
-                System.out.println("WebSocket client connected"));
+        ws.onConnect(ctx -> {
+            ctx.session.setIdleTimeout(Duration.ofMinutes(60));
+
+            System.out.println("WebSocket client connected");
+        });
 
         ws.onMessage(this::handleMessage);
 
         ws.onClose(ctx -> {
             connections.removeConnection(ctx);
-            System.out.println("WebSocket client disconnected");
+
+            System.out.println(
+                    "WebSocket client disconnected"
+                            + " | Status: " + ctx.status()
+                            + " | Reason: " + ctx.reason()
+            );
         });
 
         ws.onError(ctx -> {
             connections.removeConnection(ctx);
-            System.err.println("WebSocket connection error");
+
+            System.err.println(
+                    "WebSocket connection error: " + ctx.error()
+            );
         });
     }
 

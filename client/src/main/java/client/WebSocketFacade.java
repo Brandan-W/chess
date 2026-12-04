@@ -1,6 +1,8 @@
 package client;
 
+import chess.ChessMove;
 import com.google.gson.Gson;
+import websocket.commands.MakeMoveCommand;
 import websocket.commands.UserGameCommand;
 import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
@@ -59,6 +61,39 @@ public class WebSocketFacade implements WebSocket.Listener {
         ));
     }
 
+    public void makeMove(
+            String authToken,
+            int gameID,
+            ChessMove move)
+            throws IOException {
+
+        sendCommand(new MakeMoveCommand(
+                authToken,
+                gameID,
+                move
+        ));
+    }
+
+    public void leave(String authToken, int gameID)
+            throws IOException {
+
+        sendCommand(new UserGameCommand(
+                UserGameCommand.CommandType.LEAVE,
+                authToken,
+                gameID
+        ));
+    }
+
+    public void resign(String authToken, int gameID)
+            throws IOException {
+
+        sendCommand(new UserGameCommand(
+                UserGameCommand.CommandType.RESIGN,
+                authToken,
+                gameID
+        ));
+    }
+
     public void sendCommand(UserGameCommand command)
             throws IOException {
 
@@ -98,6 +133,7 @@ public class WebSocketFacade implements WebSocket.Listener {
 
             try {
                 processMessage(message);
+
             } catch (RuntimeException e) {
                 messageHandler.accept(new ErrorMessage(
                         "Unable to process server message."
@@ -116,9 +152,11 @@ public class WebSocketFacade implements WebSocket.Listener {
 
         if (message == null
                 || message.getServerMessageType() == null) {
+
             messageHandler.accept(new ErrorMessage(
                     "Invalid message received from server."
             ));
+
             return;
         }
 
@@ -162,6 +200,7 @@ public class WebSocketFacade implements WebSocket.Listener {
     }
 
     public void close() {
+
         if (!socket.isOutputClosed()) {
             socket.sendClose(
                     WebSocket.NORMAL_CLOSURE,
