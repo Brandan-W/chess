@@ -31,6 +31,10 @@ public class ServerFacade {
         gson = new Gson();
     }
 
+    public String getServerUrl() {
+        return serverUrl;
+    }
+
     private <T> T request(
             String method,
             String path,
