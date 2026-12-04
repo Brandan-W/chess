@@ -93,7 +93,7 @@ public class ChessGame {
 
         // Add en passant move for a pawn when allowed
         if (piece.getPieceType() == ChessPiece.PieceType.PAWN) {
-            addEnPassantMove(piece, startPosition, validMoves);
+            EnPassantHelper.addEnPassantMove(board, lastMove, piece, startPosition, validMoves);
         }
 
         return validMoves;
@@ -136,7 +136,7 @@ public class ChessGame {
                 - move.getStartPosition().getColumn()) == 2;
 
         // Remove the captured pawn when performing en passant
-        removeEnPassantPawn(piece, move);
+        EnPassantHelper.removeEnPassantPawn(board, piece, move);
 
         // Handle pawn promotion
         if (move.getPromotionPiece() != null) {
@@ -287,19 +287,6 @@ public class ChessGame {
         }
     }
 
-    private boolean lastMoveWasDoublePawnMove() {
-        if (lastMove == null) {
-            return false;
-        }
-
-        ChessPosition start = lastMove.getStartPosition();
-        ChessPosition end = lastMove.getEndPosition();
-        ChessPiece movedPiece = board.getPiece(end);
-
-        return movedPiece != null
-                && movedPiece.getPieceType() == ChessPiece.PieceType.PAWN
-                && Math.abs(end.getRow() - start.getRow()) == 2;
-    }
 
     private void addCastlingMoves(
             ChessPiece king, ChessPosition kingPosition, Collection<ChessMove> validMoves) {
@@ -419,57 +406,7 @@ public class ChessGame {
         }
     }
 
-    private void addEnPassantMove(ChessPiece pawn, ChessPosition pawnPosition,
-                                  Collection<ChessMove> validMoves) {
-        if (!lastMoveWasDoublePawnMove()) {
-            return;
-        }
 
-        ChessPosition lastEnd = lastMove.getEndPosition();
-        ChessPiece lastPawn = board.getPiece(lastEnd);
-
-        // The pawn that just moved must belong to the other team
-        if (lastPawn == null || lastPawn.getTeamColor() == pawn.getTeamColor()) {
-            return;
-        }
-
-        // The two pawns must now be beside each other
-        if (lastEnd.getRow() != pawnPosition.getRow()
-                || Math.abs(lastEnd.getColumn() - pawnPosition.getColumn()) != 1) {
-            return;
-        }
-
-        int direction = pawn.getTeamColor() == TeamColor.WHITE ? 1 : -1;
-        ChessPosition destination =
-                new ChessPosition(pawnPosition.getRow() + direction, lastEnd.getColumn());
-        validMoves.add(new ChessMove(pawnPosition, destination, null));
-    }
-
-    private void removeEnPassantPawn(ChessPiece piece, ChessMove move) {
-        if (piece.getPieceType() != ChessPiece.PieceType.PAWN) {
-            return;
-        }
-
-        ChessPosition start = move.getStartPosition();
-        ChessPosition end = move.getEndPosition();
-
-        // En passant is a diagonal pawn move into an empty square
-        if (start.getColumn() == end.getColumn()
-                || board.getPiece(end) != null) {
-            return;
-        }
-
-        ChessPosition capturedPawnPosition =
-                new ChessPosition(start.getRow(), end.getColumn());
-        ChessPiece capturedPawn = board.getPiece(capturedPawnPosition);
-
-        if (capturedPawn != null
-                && capturedPawn.getPieceType() == ChessPiece.PieceType.PAWN
-                && capturedPawn.getTeamColor() != piece.getTeamColor()) {
-
-            board.addPiece(capturedPawnPosition, null);
-        }
-    }
 
     @Override
     public boolean equals(Object o) {
