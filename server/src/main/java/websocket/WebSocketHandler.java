@@ -118,7 +118,11 @@ public class WebSocketHandler {
             role = "OBSERVER";
         }
 
-        connections.addConnection(gameID, username, ctx);
+        if (!connections.addConnection(gameID, username, ctx)) {
+            sendError(ctx,
+                    "This connection is already associated with another user or game");
+            return;
+        }
 
         connections.sendMessage(
                 ctx,
@@ -216,7 +220,7 @@ public class WebSocketHandler {
                 ctx
         );
 
-        notifyGameStatus(gameID, game);
+        notifyGameStatus(gameData, game);
     }
 
     private void handleLeave(
@@ -355,16 +359,28 @@ public class WebSocketHandler {
         }
 
         if (requireConnection
-                && !connections.isConnected(gameID, ctx)) {
-            sendError(ctx, "You are not connected to this game");
+                && !connections.isConnected(
+                        gameID, auth.username(), ctx)) {
+
+            sendError(ctx,
+                    "You are not connected to this game as the authenticated user");
             return null;
         }
 
         return new CommandData(auth.username(), gameData);
     }
 
-    private void notifyGameStatus(int gameID, ChessGame game) {
+    private void notifyGameStatus(GameData gameData, ChessGame game) {
         ChessGame.TeamColor nextTurn = game.getTeamTurn();
+
+        String playerInCheck =
+                nextTurn == ChessGame.TeamColor.WHITE
+                        ? gameData.whiteUsername()
+                        : gameData.blackUsername();
+
+        String playerName = playerInCheck != null
+                ? playerInCheck
+                : nextTurn.toString();
 
         String notification = null;
 
@@ -374,18 +390,19 @@ public class WebSocketHandler {
                             ? ChessGame.TeamColor.BLACK
                             : ChessGame.TeamColor.WHITE;
 
-            notification = "Checkmate! " + winner + " wins.";
+            notification = "Checkmate! " + playerName
+                    + " is in checkmate. " + winner + " wins.";
 
         } else if (game.isInStalemate(nextTurn)) {
             notification = "Stalemate! The game is a draw.";
 
         } else if (game.isInCheck(nextTurn)) {
-            notification = nextTurn + " is in check.";
+            notification = playerName + " is in check.";
         }
 
         if (notification != null) {
             connections.broadcast(
-                    gameID,
+                    gameData.gameID(),
                     new NotificationMessage(notification)
             );
         }

@@ -18,16 +18,26 @@ public class ConnectionManager {
 
     /**
      * Associates a WebSocket connection with a chess game.
+     * Prevents an existing connection from changing its identity.
      */
-    public synchronized void addConnection(
+    public synchronized boolean addConnection(
             int gameID,
             String username,
             WsContext context) {
+
+        Connection existing = connections.get(context);
+
+        if (existing != null) {
+            return existing.gameID() == gameID
+                    && existing.username().equals(username);
+        }
 
         connections.put(
                 context,
                 new Connection(gameID, username)
         );
+
+        return true;
     }
 
     /**
@@ -48,6 +58,22 @@ public class ConnectionManager {
 
         return connection != null
                 && connection.gameID() == gameID;
+    }
+
+    /**
+     * Verifies that a connection belongs to both the specified
+     * game and authenticated user.
+     */
+    public synchronized boolean isConnected(
+            int gameID,
+            String username,
+            WsContext context) {
+
+        Connection connection = connections.get(context);
+
+        return connection != null
+                && connection.gameID() == gameID
+                && connection.username().equals(username);
     }
 
     /**

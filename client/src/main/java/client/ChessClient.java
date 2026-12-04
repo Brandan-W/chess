@@ -468,7 +468,7 @@ public class ChessClient {
     }
 
     private void observeGame(String[] parts)
-            throws IOException, InterruptedException {
+                    throws IOException {
 
         if (parts.length != 1 && parts.length != 2) {
             System.out.println(
@@ -838,12 +838,9 @@ public class ChessClient {
                 ErrorMessage error =
                         (ErrorMessage) message;
 
-                System.out.println(
-                        "\nError: " + error.getErrorMessage());
+                System.out.println("\n" + error.getErrorMessage());
             }
         }
-
-        printPrompt();
     }
 
     private void closeWebSocket() {
